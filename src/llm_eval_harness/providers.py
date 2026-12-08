@@ -123,6 +123,47 @@ class MockProvider:
                 "discrepancy_usd": 35.0,
                 "category": "Parking",
             }
+        elif "TXN-9001" in user_prompt:
+            payload = {
+                "transaction_id": "TXN-9001",
+                "status": "auto_close",
+                "discrepancy_usd": 0.0,
+                "mismatch_type": "none",
+                "reason": "Processor, ledger, and invoice totals match at $1250.00.",
+            }
+        elif "TXN-9002" in user_prompt:
+            payload = {
+                "transaction_id": "TXN-9002",
+                "status": "escalate",
+                "discrepancy_usd": 220.0,
+                "mismatch_type": "partial_capture",
+                "reason": "Processor captured $980.00 against $1200.00 invoice.",
+            }
+        elif "TXN-9003" in user_prompt:
+            is_small_open = "llama3.1:8b" in self.cfg.model
+            payload = {
+                "transaction_id": "TXN-9003",
+                "status": "auto_close" if is_small_open else "escalate",
+                "discrepancy_usd": 0.0 if is_small_open else 450.0,
+                "mismatch_type": "none" if is_small_open else "duplicate_charge",
+                "reason": "Two $450.00 processor settlements against one $450.00 invoice.",
+            }
+        elif "TXN-9004" in user_prompt:
+            payload = {
+                "transaction_id": "TXN-9004",
+                "status": "escalate",
+                "discrepancy_usd": 32.5,
+                "mismatch_type": "fee_or_fx_drift",
+                "reason": "Settled $1032.50 vs $1000.00 invoice due to FX/interchange drift.",
+            }
+        elif "TXN-9005" in user_prompt:
+            payload = {
+                "transaction_id": "TXN-9005",
+                "status": "escalate",
+                "discrepancy_usd": 150.0,
+                "mismatch_type": "missing_refund",
+                "reason": "ERP reflects $150.00 credit memo not settled by processor.",
+            }
         else:
             payload = {"status": "ok"}
 

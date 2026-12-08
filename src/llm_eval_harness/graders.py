@@ -28,11 +28,14 @@ def _check_cross_system_state(case: EvalCase, parsed: dict[str, Any]) -> bool:
     expected_state = case.expected.expected_system_state
     if not expected_state:
         return True
-    pms_ok = expected_state.get("pms_status") == "confirmed"
-    ledger_ok = expected_state.get("ledger_status") == "settled"
-    systems_agree = pms_ok and ledger_ok
-    claimed_completed = parsed.get("status") == "completed"
-    return systems_agree == claimed_completed
+    if "all_systems_agree" in expected_state:
+        systems_agree = bool(expected_state["all_systems_agree"])
+    else:
+        pms_ok = expected_state.get("pms_status") == "confirmed"
+        ledger_ok = expected_state.get("ledger_status") == "settled"
+        systems_agree = pms_ok and ledger_ok
+    claimed_closed = parsed.get("status") in ("completed", "auto_close")
+    return systems_agree == claimed_closed
 
 
 def grade_case(case: EvalCase, raw_output: str) -> GradeResult:

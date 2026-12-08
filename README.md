@@ -35,11 +35,12 @@ pytest
 
 # Dry-run POV comparison across all configured models (no API keys needed)
 eval-harness run --suite suites/enterprise_tool_use.yaml --dry-run
+eval-harness run --suite suites/fintech_reconciliation.yaml --dry-run
 
 # Run live against Anthropic, OpenAI, and local Ollama
 export ANTHROPIC_API_KEY=...
 export OPENAI_API_KEY=...
-eval-harness run --suite suites/enterprise_tool_use.yaml --models claude-sonnet,gpt-4o,ollama-llama3.1
+eval-harness run --suite suites/fintech_reconciliation.yaml --models claude-sonnet,gpt-4o,ollama-llama3.1
 ```
 
 ## Adding Open-Weight Models

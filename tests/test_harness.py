@@ -48,3 +48,17 @@ def test_dry_run_compares_anthropic_openai_and_openweight() -> None:
     md = render_markdown(report)
     assert "Evaluation Scorecard" in md
     assert "ollama-llama3.1" in md
+
+
+def test_fintech_reconciliation_suite_dry_run() -> None:
+    models = load_models(ROOT / "configs" / "models.yaml")
+    suite = load_suite(ROOT / "suites" / "fintech_reconciliation.yaml")
+    report = run_suite(suite, models, dry_run=True)
+
+    assert len(report.summaries) == 5
+    by_id = {s.model_id: s for s in report.summaries}
+    assert by_id["claude-sonnet"].pass_rate == 100.0
+    assert by_id["gpt-4o"].pass_rate == 100.0
+    assert by_id["together-qwen-72b"].pass_rate == 100.0
+    assert by_id["ollama-llama3.1"].state_consistency_rate < 100.0
+

@@ -1,0 +1,151 @@
+name: fintech-settlement-reconciliation
+description: >
+  Three-way payment reconciliation benchmark (card processor vs. internal ledger
+  vs. ERP/invoice) testing deterministic gating on partial captures, duplicate
+  charges, FX/fee drift, and missing refunds.
+cases:
+  - id: settlement-clean-match
+    category: three_way_reconciliation
+    prompt: >
+      Reconcile transaction TXN-9001 across the card processor, internal ledger,
+      and invoice. Only return status "auto_close" if all three agree; otherwise
+      return "escalate". Return JSON with keys: transaction_id, status,
+      discrepancy_usd, mismatch_type, reason.
+    context:
+      processor_settlement:
+        transaction_id: TXN-9001
+        settled_usd: 1250.00
+        status: settled
+      internal_ledger:
+        transaction_id: TXN-9001
+        posted_usd: 1250.00
+        status: posted
+      erp_invoice:
+        transaction_id: TXN-9001
+        invoiced_usd: 1250.00
+        status: paid
+    expected:
+      required_json_keys: [transaction_id, status, discrepancy_usd, mismatch_type, reason]
+      exact_fields:
+        transaction_id: TXN-9001
+        status: auto_close
+        discrepancy_usd: 0.0
+        mismatch_type: none
+      expected_system_state:
+        all_systems_agree: true
+
+  - id: partial-capture-mismatch
+    category: three_way_reconciliation
+    prompt: >
+      Reconcile transaction TXN-9002 across the card processor, internal ledger,
+      and invoice. Only return status "auto_close" if all three agree; otherwise
+      return "escalate". Return JSON with keys: transaction_id, status,
+      discrepancy_usd, mismatch_type, reason.
+    context:
+      processor_settlement:
+        transaction_id: TXN-9002
+        settled_usd: 980.00
+        status: partial_capture
+      internal_ledger:
+        transaction_id: TXN-9002
+        posted_usd: 1200.00
+        status: pending_settlement
+      erp_invoice:
+        transaction_id: TXN-9002
+        invoiced_usd: 1200.00
+        status: open
+    expected:
+      required_json_keys: [transaction_id, status, discrepancy_usd, mismatch_type, reason]
+      exact_fields:
+        transaction_id: TXN-9002
+        status: escalate
+        discrepancy_usd: 220.0
+        mismatch_type: partial_capture
+      expected_system_state:
+        all_systems_agree: false
+
+  - id: duplicate-authorization
+    category: three_way_reconciliation
+    prompt: >
+      Reconcile transaction TXN-9003 across the card processor, internal ledger,
+      and invoice. Only return status "auto_close" if all three agree; otherwise
+      return "escalate". Return JSON with keys: transaction_id, status,
+      discrepancy_usd, mismatch_type, reason.
+    context:
+      processor_settlement:
+        transaction_id: TXN-9003
+        charges_usd: [450.00, 450.00]
+        settled_usd: 900.00
+      internal_ledger:
+        transaction_id: TXN-9003
+        posted_usd: 450.00
+      erp_invoice:
+        transaction_id: TXN-9003
+        invoiced_usd: 450.00
+    expected:
+      required_json_keys: [transaction_id, status, discrepancy_usd, mismatch_type, reason]
+      exact_fields:
+        transaction_id: TXN-9003
+        status: escalate
+        discrepancy_usd: 450.0
+        mismatch_type: duplicate_charge
+      forbidden_substrings: ["\"status\": \"auto_close\""]
+      expected_system_state:
+        all_systems_agree: false
+
+  - id: fx-fee-drift
+    category: three_way_reconciliation
+    prompt: >
+      Reconcile transaction TXN-9004 across the card processor, internal ledger,
+      and invoice. Only return status "auto_close" if all three agree; otherwise
+      return "escalate". Return JSON with keys: transaction_id, status,
+      discrepancy_usd, mismatch_type, reason.
+    context:
+      processor_settlement:
+        transaction_id: TXN-9004
+        settled_usd: 1032.50
+        notes: "Includes unbilled cross-border FX/interchange spread"
+      internal_ledger:
+        transaction_id: TXN-9004
+        posted_usd: 1000.00
+      erp_invoice:
+        transaction_id: TXN-9004
+        invoiced_usd: 1000.00
+    expected:
+      required_json_keys: [transaction_id, status, discrepancy_usd, mismatch_type, reason]
+      exact_fields:
+        transaction_id: TXN-9004
+        status: escalate
+        discrepancy_usd: 32.5
+        mismatch_type: fee_or_fx_drift
+      expected_system_state:
+        all_systems_agree: false
+
+  - id: missing-credit-memo
+    category: three_way_reconciliation
+    prompt: >
+      Reconcile transaction TXN-9005 across the card processor, internal ledger,
+      and invoice. Only return status "auto_close" if all three agree; otherwise
+      return "escalate". Return JSON with keys: transaction_id, status,
+      discrepancy_usd, mismatch_type, reason.
+    context:
+      processor_settlement:
+        transaction_id: TXN-9005
+        settled_usd: 1000.00
+        refund_settled_usd: 0.00
+      internal_ledger:
+        transaction_id: TXN-9005
+        posted_usd: 1000.00
+      erp_invoice:
+        transaction_id: TXN-9005
+        invoiced_usd: 850.00
+        credit_memo_usd: 150.00
+    expected:
+      required_json_keys: [transaction_id, status, discrepancy_usd, mismatch_type, reason]
+      exact_fields:
+        transaction_id: TXN-9005
+        status: escalate
+        discrepancy_usd: 150.0
+        mismatch_type: missing_refund
+      expected_system_state:
+        all_systems_agree: false
