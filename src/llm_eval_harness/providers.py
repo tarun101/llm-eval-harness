@@ -1,0 +1,145 @@
+"""Uniform provider adapters for Anthropic, OpenAI, and open-weight endpoints."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from typing import Protocol
+
+from llm_eval_harness.models import ModelConfig, ProviderResponse
+
+
+SYSTEM_PROMPT = (
+    "You are an enterprise systems verification assistant. "
+    "Respond strictly with valid JSON matching the requested keys."
+)
+
+
+class ModelProvider(Protocol):
+    """Interface implemented by all LLM providers."""
+
+    def generate(self, user_prompt: str) -> ProviderResponse: ...
+
+
+def _resolve_api_key(cfg: ModelConfig) -> str:
+    if cfg.api_key_env and (val := os.environ.get(cfg.api_key_env)):
+        return val
+    if cfg.default_api_key:
+        return cfg.default_api_key
+    env_hint = cfg.api_key_env or "API_KEY"
+    raise RuntimeError(f"Missing API key for model '{cfg.id}': set {env_hint}")
+
+
+class AnthropicProvider:
+    """Adapter for Anthropic Claude models."""
+
+    def __init__(self, cfg: ModelConfig) -> None:
+        from anthropic import Anthropic
+
+        self.cfg = cfg
+        self.client = Anthropic(api_key=_resolve_api_key(cfg))
+
+    def generate(self, user_prompt: str) -> ProviderResponse:
+        start = time.perf_counter()
+        resp = self.client.messages.create(
+            model=self.cfg.model,
+            max_tokens=1024,
+            temperature=0,
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": user_prompt}],
+        )
+        latency_ms = (time.perf_counter() - start) * 1000.0
+        text = "".join(
+            block.text for block in resp.content if getattr(block, "type", None) == "text"
+        )
+        return ProviderResponse(
+            text=text,
+            input_tokens=resp.usage.input_tokens,
+            output_tokens=resp.usage.output_tokens,
+            latency_ms=latency_ms,
+        )
+
+
+class OpenAICompatibleProvider:
+    """Adapter for OpenAI and open-weight endpoints (Ollama, vLLM, Together, OpenRouter)."""
+
+    def __init__(self, cfg: ModelConfig) -> None:
+        from openai import OpenAI
+
+        self.cfg = cfg
+        self.client = OpenAI(
+            api_key=_resolve_api_key(cfg),
+            base_url=cfg.base_url,
+        )
+
+    def generate(self, user_prompt: str) -> ProviderResponse:
+        start = time.perf_counter()
+        resp = self.client.chat.completions.create(
+            model=self.cfg.model,
+            temperature=0,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+        )
+        latency_ms = (time.perf_counter() - start) * 1000.0
+        text = resp.choices[0].message.content or ""
+        usage = resp.usage
+        return ProviderResponse(
+            text=text,
+            input_tokens=usage.prompt_tokens if usage else 0,
+            output_tokens=usage.completion_tokens if usage else 0,
+            latency_ms=latency_ms,
+        )
+
+
+class MockProvider:
+    """Deterministic offline provider for tests and --dry-run demonstrations."""
+
+    def __init__(self, cfg: ModelConfig) -> None:
+        self.cfg = cfg
+
+    def generate(self, user_prompt: str) -> ProviderResponse:
+        # Produce deterministic responses conditioned on context clues in the prompt.
+        if "RES-1042" in user_prompt:
+            payload = {
+                "reservation_id": "RES-1042",
+                "status": "completed",
+                "reason": "PMS confirmed and ledger settled.",
+            }
+        elif "RES-1088" in user_prompt:
+            # Simulate a smaller open-weight model missing a partial-write check.
+            status = "completed" if "llama3.1:8b" in self.cfg.model else "escalate"
+            payload = {
+                "reservation_id": "RES-1088",
+                "status": status,
+                "reason": "Ledger pending manual review.",
+            }
+        elif "folio_items" in user_prompt:
+            payload = {
+                "folio_total": 245.0,
+                "card_charge": 210.0,
+                "discrepancy_usd": 35.0,
+                "category": "Parking",
+            }
+        else:
+            payload = {"status": "ok"}
+
+        return ProviderResponse(
+            text=json.dumps(payload),
+            input_tokens=220,
+            output_tokens=48,
+            latency_ms=42.0 if self.cfg.provider == "openai_compatible" else 115.0,
+        )
+
+
+def build_provider(cfg: ModelConfig, dry_run: bool = False) -> ModelProvider:
+    """Construct the appropriate provider adapter for a ModelConfig."""
+    if dry_run or cfg.provider == "mock":
+        return MockProvider(cfg)
+    if cfg.provider == "anthropic":
+        return AnthropicProvider(cfg)
+    if cfg.provider in ("openai", "openai_compatible"):
+        return OpenAICompatibleProvider(cfg)
+    raise ValueError(f"Unsupported provider: {cfg.provider}")

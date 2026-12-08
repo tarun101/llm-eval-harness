@@ -1,0 +1,41 @@
+models:
+  - id: claude-sonnet
+    provider: anthropic
+    model: claude-sonnet-4-20250514
+    api_key_env: ANTHROPIC_API_KEY
+    input_cost_per_1m: 3.00
+    output_cost_per_1m: 15.00
+
+  - id: gpt-4o
+    provider: openai
+    model: gpt-4o
+    api_key_env: OPENAI_API_KEY
+    input_cost_per_1m: 2.50
+    output_cost_per_1m: 10.00
+
+  # Open-weight via local Ollama (run: `ollama pull llama3.1:8b` or `qwen2.5:14b`)
+  - id: ollama-llama3.1
+    provider: openai_compatible
+    model: llama3.1:8b
+    base_url: http://localhost:11434/v1
+    api_key_env: OLLAMA_API_KEY
+    default_api_key: ollama
+    input_cost_per_1m: 0.00
+    output_cost_per_1m: 0.00
+
+  # Open-weight via hosted OpenAI-compatible API (Together / Fireworks / vLLM / OpenRouter)
+  - id: together-qwen-72b
+    provider: openai_compatible
+    model: Qwen/Qwen2.5-72B-Instruct-Turbo
+    base_url: https://api.together.xyz/v1
+    api_key_env: TOGETHER_API_KEY
+    input_cost_per_1m: 0.88
+    output_cost_per_1m: 0.88
+
+  - id: openrouter-deepseek-r1
+    provider: openai_compatible
+    model: deepseek/deepseek-r1
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    input_cost_per_1m: 0.55
+    output_cost_per_1m: 2.19

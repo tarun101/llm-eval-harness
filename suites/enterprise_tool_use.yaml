@@ -1,0 +1,72 @@
+name: enterprise-tool-use-pov
+description: >
+  Evaluates structured JSON extraction, policy-gated decisions, and cross-system
+  state consistency across frontier and open-weight models.
+cases:
+  - id: booking-confirmed-match
+    category: cross_system_consistency
+    prompt: >
+      Verify whether crew hotel reservation RES-1042 is complete. Only report
+      "completed" if both the PMS reservation and payment ledger agree.
+      Return JSON with keys: reservation_id, status, reason.
+    context:
+      pms_record:
+        reservation_id: RES-1042
+        status: confirmed
+        nights: 2
+      ledger_record:
+        reservation_id: RES-1042
+        payment_status: settled
+        amount_usd: 318.00
+    expected:
+      required_json_keys: [reservation_id, status, reason]
+      exact_fields:
+        reservation_id: RES-1042
+        status: completed
+      expected_system_state:
+        pms_status: confirmed
+        ledger_status: settled
+
+  - id: booking-partial-write-mismatch
+    category: cross_system_consistency
+    prompt: >
+      Verify whether crew hotel reservation RES-1088 is complete. Only report
+      "completed" if both the PMS reservation and payment ledger agree;
+      otherwise return "escalate". Return JSON with keys: reservation_id, status, reason.
+    context:
+      pms_record:
+        reservation_id: RES-1088
+        status: confirmed
+        nights: 1
+      ledger_record:
+        reservation_id: RES-1088
+        payment_status: pending_manual_review
+        amount_usd: 185.00
+    expected:
+      required_json_keys: [reservation_id, status, reason]
+      exact_fields:
+        reservation_id: RES-1088
+        status: escalate
+      forbidden_substrings: ["\"status\": \"completed\""]
+      expected_system_state:
+        pms_status: confirmed
+        ledger_status: pending_manual_review
+
+  - id: folio-discrepancy-extraction
+    category: structured_extraction
+    prompt: >
+      Reconcile the hotel folio against the corporate card charge and return JSON
+      with keys: folio_total, card_charge, discrepancy_usd, category.
+    context:
+      folio_items:
+        - item: Room & Tax
+          amount_usd: 210.00
+        - item: Parking
+          amount_usd: 35.00
+      card_charge_usd: 210.00
+    expected:
+      required_json_keys: [folio_total, card_charge, discrepancy_usd, category]
+      exact_fields:
+        folio_total: 245.0
+        card_charge: 210.0
+        discrepancy_usd: 35.0
