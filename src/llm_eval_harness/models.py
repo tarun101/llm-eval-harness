@@ -21,6 +21,15 @@ class ModelConfig(BaseModel):
     default_api_key: str | None = None
     input_cost_per_1m: float = 0.0
     output_cost_per_1m: float = 0.0
+    # Sampling temperature. Omitted from the request when None: several current
+    # models (e.g. Claude Sonnet 5.5, OpenAI/xAI reasoning models) reject it.
+    temperature: float | None = None
+    # Output token cap. Anthropic requires one (defaults to 1024 when unset).
+    max_tokens: int | None = None
+    # Request field name for the output cap on OpenAI-style APIs. Defaults to
+    # "max_completion_tokens" for provider "openai" and "max_tokens" for
+    # "openai_compatible" (what Ollama / vLLM / Together / OpenRouter expect).
+    max_tokens_param: Literal["max_tokens", "max_completion_tokens"] | None = None
 
 
 class ExpectedSpec(BaseModel):
@@ -81,6 +90,9 @@ class CaseResult(BaseModel):
     cost_usd: float
     failures: list[str] = Field(default_factory=list)
     raw_output: str = ""
+    # Set when the provider call (or grading) raised; the case counts as failed.
+    error: str | None = None
+    attempts: int = 1
 
 
 class ModelSummary(BaseModel):
@@ -97,6 +109,7 @@ class ModelSummary(BaseModel):
     p95_latency_ms: float
     total_tokens: int
     total_cost_usd: float
+    errored_cases: int = 0
 
 
 class SuiteReport(BaseModel):
@@ -104,5 +117,7 @@ class SuiteReport(BaseModel):
 
     suite_name: str
     dry_run: bool = False
+    # False while a run is still in progress (partial report written mid-run).
+    complete: bool = True
     summaries: list[ModelSummary]
     results: list[CaseResult]

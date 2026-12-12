@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from typing import Protocol
+from typing import Any, Protocol
 
 from llm_eval_harness.models import ModelConfig, ProviderResponse
 
@@ -14,6 +14,14 @@ SYSTEM_PROMPT = (
     "You are an enterprise systems verification assistant. "
     "Respond strictly with valid JSON matching the requested keys."
 )
+
+# Per-request timeout (seconds) for live provider API calls.
+REQUEST_TIMEOUT_S = 120.0
+# Anthropic requires max_tokens; used when the model config leaves it unset.
+DEFAULT_ANTHROPIC_MAX_TOKENS = 1024
+# SDK-level retries are disabled: the runner owns the retry policy (one retry on
+# transient errors), so a stuck case costs at most 2 x REQUEST_TIMEOUT_S.
+SDK_MAX_RETRIES = 0
 
 
 class ModelProvider(Protocol):
@@ -38,17 +46,27 @@ class AnthropicProvider:
         from anthropic import Anthropic
 
         self.cfg = cfg
-        self.client = Anthropic(api_key=_resolve_api_key(cfg))
+        self.client = Anthropic(
+            api_key=_resolve_api_key(cfg),
+            timeout=REQUEST_TIMEOUT_S,
+            max_retries=SDK_MAX_RETRIES,
+        )
+
+    def request_kwargs(self, user_prompt: str) -> dict[str, Any]:
+        """Build Messages API arguments; temperature only when configured."""
+        kwargs: dict[str, Any] = {
+            "model": self.cfg.model,
+            "max_tokens": self.cfg.max_tokens or DEFAULT_ANTHROPIC_MAX_TOKENS,
+            "system": SYSTEM_PROMPT,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        if self.cfg.temperature is not None:
+            kwargs["temperature"] = self.cfg.temperature
+        return kwargs
 
     def generate(self, user_prompt: str) -> ProviderResponse:
         start = time.perf_counter()
-        resp = self.client.messages.create(
-            model=self.cfg.model,
-            max_tokens=1024,
-            temperature=0,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": user_prompt}],
-        )
+        resp = self.client.messages.create(**self.request_kwargs(user_prompt))
         latency_ms = (time.perf_counter() - start) * 1000.0
         text = "".join(
             block.text for block in resp.content if getattr(block, "type", None) == "text"
@@ -71,18 +89,39 @@ class OpenAICompatibleProvider:
         self.client = OpenAI(
             api_key=_resolve_api_key(cfg),
             base_url=cfg.base_url,
+            timeout=REQUEST_TIMEOUT_S,
+            max_retries=SDK_MAX_RETRIES,
         )
 
-    def generate(self, user_prompt: str) -> ProviderResponse:
-        start = time.perf_counter()
-        resp = self.client.chat.completions.create(
-            model=self.cfg.model,
-            temperature=0,
-            messages=[
+    def max_tokens_param(self) -> str:
+        """Field name for the output cap.
+
+        OpenAI's own API uses ``max_completion_tokens`` (``max_tokens`` is rejected
+        by its reasoning models); most other OpenAI-compatible servers expect
+        ``max_tokens``. A model config can override either default.
+        """
+        if self.cfg.max_tokens_param:
+            return self.cfg.max_tokens_param
+        return "max_completion_tokens" if self.cfg.provider == "openai" else "max_tokens"
+
+    def request_kwargs(self, user_prompt: str) -> dict[str, Any]:
+        """Build Chat Completions arguments; optional fields only when configured."""
+        kwargs: dict[str, Any] = {
+            "model": self.cfg.model,
+            "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-        )
+        }
+        if self.cfg.temperature is not None:
+            kwargs["temperature"] = self.cfg.temperature
+        if self.cfg.max_tokens is not None:
+            kwargs[self.max_tokens_param()] = self.cfg.max_tokens
+        return kwargs
+
+    def generate(self, user_prompt: str) -> ProviderResponse:
+        start = time.perf_counter()
+        resp = self.client.chat.completions.create(**self.request_kwargs(user_prompt))
         latency_ms = (time.perf_counter() - start) * 1000.0
         text = resp.choices[0].message.content or ""
         usage = resp.usage

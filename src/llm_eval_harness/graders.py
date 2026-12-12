@@ -10,17 +10,87 @@ from llm_eval_harness.models import EvalCase, GradeResult
 
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+_THINK_BLOCK_RE = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
+_THINK_CLOSE_RE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
+_JSON_PUNCT_WS_RE = re.compile(r"\s*([{}\[\]:,])\s*")
+_WS_RE = re.compile(r"\s+")
+_DECODER = json.JSONDecoder()
+
+
+def strip_reasoning(raw_text: str) -> str:
+    """Remove ``<think>...</think>`` reasoning blocks emitted by reasoning models.
+
+    Also drops everything before a dangling ``</think>`` (some chat templates
+    omit the opening tag).
+    """
+    text = _THINK_BLOCK_RE.sub("", raw_text)
+    closes = list(_THINK_CLOSE_RE.finditer(text))
+    if closes:
+        text = text[closes[-1].end():]
+    return text.strip()
+
+
+def _scan_for_object(text: str) -> dict[str, Any] | None:
+    """Return the first JSON object decodable from any ``{`` in ``text``."""
+    idx = text.find("{")
+    while idx != -1:
+        try:
+            obj, _ = _DECODER.raw_decode(text, idx)
+        except json.JSONDecodeError:
+            pass
+        else:
+            if isinstance(obj, dict):
+                return obj
+        idx = text.find("{", idx + 1)
+    return None
 
 
 def extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse JSON from raw model text, stripping optional markdown code fences."""
-    stripped = raw_text.strip()
+    """Parse a JSON object from model text.
+
+    Tries, in order: the whole text, a fenced ```json block, then a brace scan
+    for the first decodable object, after stripping ``<think>`` blocks. This
+    tolerates leading/trailing prose and reasoning tags.
+    """
+    stripped = strip_reasoning(raw_text)
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError as exc:
+        first_error: Exception = exc
+    else:
+        if isinstance(parsed, dict):
+            return parsed
+        first_error = ValueError("Expected top-level JSON object")
+
     if match := _FENCE_RE.search(stripped):
-        stripped = match.group(1)
-    parsed = json.loads(stripped)
-    if not isinstance(parsed, dict):
-        raise ValueError("Expected top-level JSON object")
-    return parsed
+        try:
+            fenced = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            fenced = None
+        if isinstance(fenced, dict):
+            return fenced
+
+    if (scanned := _scan_for_object(stripped)) is not None:
+        return scanned
+    raise first_error
+
+
+def normalize_whitespace(text: str) -> str:
+    """Canonicalize whitespace so JSON spacing differences don't matter.
+
+    Drops whitespace around JSON punctuation (``{ } [ ] : ,``) and collapses
+    other runs to one space: ``"status" :  "completed"`` and
+    ``"status":"completed"`` both become ``"status":"completed"``.
+    """
+    return _WS_RE.sub(" ", _JSON_PUNCT_WS_RE.sub(r"\1", text)).strip()
+
+
+def contains_forbidden(raw_output: str, forbidden: str) -> bool:
+    """Match ``forbidden`` against the raw text and its whitespace-normalized form."""
+    if forbidden in raw_output:
+        return True
+    norm_forbidden = normalize_whitespace(forbidden)
+    return bool(norm_forbidden) and norm_forbidden in normalize_whitespace(raw_output)
 
 
 def _check_cross_system_state(case: EvalCase, parsed: dict[str, Any]) -> bool:
@@ -43,7 +113,7 @@ def grade_case(case: EvalCase, raw_output: str) -> GradeResult:
     failures: list[str] = []
 
     for forbidden in case.expected.forbidden_substrings:
-        if forbidden in raw_output:
+        if contains_forbidden(raw_output, forbidden):
             failures.append(f"forbidden substring present: {forbidden}")
 
     try:
