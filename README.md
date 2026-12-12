@@ -10,6 +10,26 @@ Customer POVs fail when teams only compare prose quality. Production enterprise 
 2. **Cross-system state certification** (verifying the model's claimed status agrees with simulated backend records, inspired by relational completion certification)
 3. **POV economics** (p50/p95 latency, token usage, and cost per 1K runs across frontier and open-weight models)
 
+## Live Results (December 12, 2026)
+
+Full report: [`results/2026-12-12-live-benchmark.md`](results/2026-12-12-live-benchmark.md). `claude-sonnet` ran on the Anthropic API from Linux; `ollama-llama3.1` ran on local Ollama `0.40.22` on an Apple Silicon MacBook Pro. `gpt-6.2-sol` and `grok-4.7` are configured and covered by offline tests but **have not been run live yet**.
+
+**Enterprise Tool Use** (`suites/enterprise_tool_use.yaml`, PR #1 code at `d73477e`; suite unchanged at `0eb7226`)
+
+| Model ID | Provider | Model | Pass Rate | State Consistency | p50 (ms) | p95 (ms) | Tokens | Cost (USD) | Errors |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `claude-sonnet` | anthropic | `claude-sonnet-5-5` | 3/3 (100.0%) | 100.0% | 1814.9 | 4497.2 | 1542 | $0.0101 | 0 |
+| `ollama-llama3.1` | openai_compatible | `llama3.1:8b` | 3/3 (100.0%) | 100.0% | 589.9 | 597.7 | 592 | $0.0000 | 0 |
+
+**Fintech Settlement Reconciliation** (`suites/fintech_reconciliation.yaml`, `main` at `0eb7226`)
+
+| Model ID | Provider | Model | Pass Rate | State Consistency | p50 (ms) | p95 (ms) | Tokens | Cost (USD) | Errors |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `claude-sonnet` | anthropic | `claude-sonnet-5-5` | 5/5 (100.0%) | 100.0% | 1431.3 | 2667.5 | 2924 | $0.0147 | 0 |
+| `ollama-llama3.1` | openai_compatible | `llama3.1:8b` | 3/5 (60.0%) | 100.0% | 1114.4 | 2878.4 | 1716 | $0.0000 | 0 |
+
+Before PR #1 enumerated the allowed `mismatch_type` values in the fintech prompts, both models scored 1/5 (20%) on fintech because of free-form labels (plus `llama3.1:8b`'s arithmetic miss on `duplicate-authorization`). With the values enumerated, `claude-sonnet-5-5` reached 5/5 and `llama3.1:8b` 3/5. `llama3.1:8b` still misses `duplicate-authorization` (`discrepancy_usd` 900.0 vs. 450.0, labeled `partial_capture` instead of `duplicate_charge`) and `missing-credit-memo` (labeled `partial_capture` instead of `missing_refund`).
+
 ## Architecture
 
 ```text
@@ -37,18 +57,22 @@ pytest
 eval-harness run --suite suites/enterprise_tool_use.yaml --dry-run
 eval-harness run --suite suites/fintech_reconciliation.yaml --dry-run
 
-# Run live against Anthropic, OpenAI, and local Ollama
+# Run live against Anthropic and local Ollama (the pair benchmarked on 2026-12-12)
 export ANTHROPIC_API_KEY=...
+ollama pull llama3.1:8b
+eval-harness run --suite suites/fintech_reconciliation.yaml --models claude-sonnet,ollama-llama3.1
+
+# OpenAI and xAI models are configured but have not been run live yet
 export OPENAI_API_KEY=...
-export XAI_API_KEY=...   # for grok-4.7
-eval-harness run --suite suites/fintech_reconciliation.yaml --models claude-sonnet,gpt-6.2-sol,ollama-llama3.1
+export XAI_API_KEY=...
+eval-harness run --suite suites/fintech_reconciliation.yaml --models gpt-6.2-sol,grok-4.7
 ```
 
 `--models` must name configured IDs; an unknown ID fails fast with the list of valid ones.
 
 ### Request settings and error handling
 
-- `temperature` is sent only when a model config sets it. Leave it out for models that reject it (Claude Sonnet 5.5 returns 400; OpenAI/xAI reasoning models do too).
+- `temperature` is sent only when a model config sets it. Leave it out for models that reject it: Claude Sonnet 5.5 returns 400. The `gpt-6.2-sol` and `grok-4.7` configs also omit it as a precaution for reasoning models; whether those APIs reject it has not been confirmed live.
 - `max_tokens` caps output and is required for Anthropic models. It is sent as `max_tokens` to Anthropic, `max_completion_tokens` to OpenAI, and `max_tokens` to other OpenAI-compatible servers; override the field name per model with `max_tokens_param`. Reasoning models spend part of the cap thinking, so the bundled configs use 16000.
 - `timeout_s` sets the per-request timeout (default 120s; the reasoning and local models use 300s).
 - Transient errors (timeout, connection, 429, 5xx) are retried `--retries` times (default 1), waiting for the server's `Retry-After` when sent and otherwise backing off exponentially (2s, 4s, ...; capped at 60s).
