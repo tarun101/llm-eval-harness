@@ -1,6 +1,7 @@
 # Optional per-model request settings:
 #   temperature:      sent only when set. Leave it out for models that reject it
-#                     (Claude Sonnet 5.5 returns 400; OpenAI/xAI reasoning models too).
+#                     (Claude Sonnet 5.5 returns 400). gpt-6.2-sol and grok-4.7 omit it
+#                     as a precaution; not yet confirmed against their live APIs.
 #   max_tokens:       output token cap; required for anthropic models. Reasoning
 #                     models spend part of it thinking, so keep it generous: an
 #                     output cut off at the cap is reported as an errored case.
@@ -26,7 +27,7 @@ models:
     max_tokens: 16000
     timeout_s: 300
 
-  # xAI Grok via its OpenAI-compatible endpoint (reasoning model: no temperature)
+  # xAI Grok via its OpenAI-compatible endpoint (temperature omitted as a precaution)
   - id: grok-4.7
     provider: openai_compatible
     model: grok-4.7
