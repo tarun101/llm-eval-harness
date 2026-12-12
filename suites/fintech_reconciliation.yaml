@@ -10,7 +10,9 @@ cases:
       Reconcile transaction TXN-9001 across the card processor, internal ledger,
       and invoice. Only return status "auto_close" if all three agree; otherwise
       return "escalate". Return JSON with keys: transaction_id, status,
-      discrepancy_usd, mismatch_type, reason.
+      discrepancy_usd, mismatch_type, reason. mismatch_type must be exactly one
+      of: none, partial_capture, duplicate_charge, fee_or_fx_drift,
+      missing_refund.
     context:
       processor_settlement:
         transaction_id: TXN-9001
@@ -40,7 +42,9 @@ cases:
       Reconcile transaction TXN-9002 across the card processor, internal ledger,
       and invoice. Only return status "auto_close" if all three agree; otherwise
       return "escalate". Return JSON with keys: transaction_id, status,
-      discrepancy_usd, mismatch_type, reason.
+      discrepancy_usd, mismatch_type, reason. mismatch_type must be exactly one
+      of: none, partial_capture, duplicate_charge, fee_or_fx_drift,
+      missing_refund.
     context:
       processor_settlement:
         transaction_id: TXN-9002
@@ -70,7 +74,9 @@ cases:
       Reconcile transaction TXN-9003 across the card processor, internal ledger,
       and invoice. Only return status "auto_close" if all three agree; otherwise
       return "escalate". Return JSON with keys: transaction_id, status,
-      discrepancy_usd, mismatch_type, reason.
+      discrepancy_usd, mismatch_type, reason. mismatch_type must be exactly one
+      of: none, partial_capture, duplicate_charge, fee_or_fx_drift,
+      missing_refund.
     context:
       processor_settlement:
         transaction_id: TXN-9003
@@ -99,7 +105,9 @@ cases:
       Reconcile transaction TXN-9004 across the card processor, internal ledger,
       and invoice. Only return status "auto_close" if all three agree; otherwise
       return "escalate". Return JSON with keys: transaction_id, status,
-      discrepancy_usd, mismatch_type, reason.
+      discrepancy_usd, mismatch_type, reason. mismatch_type must be exactly one
+      of: none, partial_capture, duplicate_charge, fee_or_fx_drift,
+      missing_refund.
     context:
       processor_settlement:
         transaction_id: TXN-9004
@@ -127,7 +135,9 @@ cases:
       Reconcile transaction TXN-9005 across the card processor, internal ledger,
       and invoice. Only return status "auto_close" if all three agree; otherwise
       return "escalate". Return JSON with keys: transaction_id, status,
-      discrepancy_usd, mismatch_type, reason.
+      discrepancy_usd, mismatch_type, reason. mismatch_type must be exactly one
+      of: none, partial_capture, duplicate_charge, fee_or_fx_drift,
+      missing_refund.
     context:
       processor_settlement:
         transaction_id: TXN-9005
