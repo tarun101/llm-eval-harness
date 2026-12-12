@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 ProviderKind = Literal["anthropic", "openai", "openai_compatible", "mock"]
+ExtractionMethod = Literal["strict", "fenced", "scanned"]
+# fatal: auth/permission/model-not-found (rest of that model's cases skipped);
+# transient: retries exhausted; truncated: output hit the token cap;
+# grading: grader raised after a successful call; provider: other API error;
+# skipped: not run because the model hit a fatal error earlier.
+ErrorType = Literal["fatal", "transient", "truncated", "grading", "provider", "skipped"]
 
 
 class ModelConfig(BaseModel):
@@ -24,12 +30,20 @@ class ModelConfig(BaseModel):
     # Sampling temperature. Omitted from the request when None: several current
     # models (e.g. Claude Sonnet 5.5, OpenAI/xAI reasoning models) reject it.
     temperature: float | None = None
-    # Output token cap. Anthropic requires one (defaults to 1024 when unset).
-    max_tokens: int | None = None
+    # Output token cap. Required for Anthropic models (no silent default).
+    max_tokens: int | None = Field(default=None, gt=0)
     # Request field name for the output cap on OpenAI-style APIs. Defaults to
     # "max_completion_tokens" for provider "openai" and "max_tokens" for
     # "openai_compatible" (what Ollama / vLLM / Together / OpenRouter expect).
     max_tokens_param: Literal["max_tokens", "max_completion_tokens"] | None = None
+    # Per-request timeout in seconds. Raise it for reasoning and local models.
+    timeout_s: float = Field(default=120.0, gt=0)
+
+    @model_validator(mode="after")
+    def _anthropic_requires_max_tokens(self) -> "ModelConfig":
+        if self.provider == "anthropic" and self.max_tokens is None:
+            raise ValueError(f"model '{self.id}': anthropic models require max_tokens")
+        return self
 
 
 class ExpectedSpec(BaseModel):
@@ -64,8 +78,15 @@ class ProviderResponse(BaseModel):
 
     text: str
     input_tokens: int = 0
+    # Billed output tokens, including any reasoning tokens (counted once).
     output_tokens: int = 0
+    # Reasoning tokens included in output_tokens, when the API reports them.
+    reasoning_tokens: int = 0
     latency_ms: float = 0.0
+    # Provider stop signal: Anthropic stop_reason / OpenAI finish_reason.
+    finish_reason: str | None = None
+    # True when the output was cut off by the token cap.
+    truncated: bool = False
 
 
 class GradeResult(BaseModel):
@@ -74,6 +95,8 @@ class GradeResult(BaseModel):
     passed: bool
     state_consistent: bool
     failures: list[str] = Field(default_factory=list)
+    # How the JSON object was located; None when extraction failed.
+    extraction: ExtractionMethod | None = None
 
 
 class CaseResult(BaseModel):
@@ -90,8 +113,12 @@ class CaseResult(BaseModel):
     cost_usd: float
     failures: list[str] = Field(default_factory=list)
     raw_output: str = ""
-    # Set when the provider call (or grading) raised; the case counts as failed.
+    reasoning_tokens: int = 0
+    finish_reason: str | None = None
+    extraction: ExtractionMethod | None = None
+    # Set when the case could not be graded normally; the case counts as failed.
     error: str | None = None
+    error_type: ErrorType | None = None
     attempts: int = 1
 
 
@@ -110,6 +137,8 @@ class ModelSummary(BaseModel):
     total_tokens: int
     total_cost_usd: float
     errored_cases: int = 0
+    # Set when an auth/permission/model-not-found error stopped this model early.
+    fatal_error: str | None = None
 
 
 class SuiteReport(BaseModel):

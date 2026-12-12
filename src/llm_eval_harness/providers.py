@@ -15,13 +15,13 @@ SYSTEM_PROMPT = (
     "Respond strictly with valid JSON matching the requested keys."
 )
 
-# Per-request timeout (seconds) for live provider API calls.
-REQUEST_TIMEOUT_S = 120.0
-# Anthropic requires max_tokens; used when the model config leaves it unset.
-DEFAULT_ANTHROPIC_MAX_TOKENS = 1024
-# SDK-level retries are disabled: the runner owns the retry policy (one retry on
-# transient errors), so a stuck case costs at most 2 x REQUEST_TIMEOUT_S.
+# SDK-level retries are disabled: the runner owns the retry policy (backoff with
+# Retry-After support), so retries never stack. Timeouts come from each model's
+# config (ModelConfig.timeout_s).
 SDK_MAX_RETRIES = 0
+# Stop signals meaning the output was cut off by a token limit.
+ANTHROPIC_TRUNCATION_STOPS = frozenset({"max_tokens", "model_context_window_exceeded"})
+OPENAI_TRUNCATION_STOPS = frozenset({"length"})
 
 
 class ModelProvider(Protocol):
@@ -48,15 +48,17 @@ class AnthropicProvider:
         self.cfg = cfg
         self.client = Anthropic(
             api_key=_resolve_api_key(cfg),
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=cfg.timeout_s,
             max_retries=SDK_MAX_RETRIES,
         )
 
     def request_kwargs(self, user_prompt: str) -> dict[str, Any]:
         """Build Messages API arguments; temperature only when configured."""
+        if self.cfg.max_tokens is None:  # also enforced by ModelConfig validation
+            raise ValueError(f"model '{self.cfg.id}': anthropic models require max_tokens")
         kwargs: dict[str, Any] = {
             "model": self.cfg.model,
-            "max_tokens": self.cfg.max_tokens or DEFAULT_ANTHROPIC_MAX_TOKENS,
+            "max_tokens": self.cfg.max_tokens,
             "system": SYSTEM_PROMPT,
             "messages": [{"role": "user", "content": user_prompt}],
         }
@@ -71,12 +73,39 @@ class AnthropicProvider:
         text = "".join(
             block.text for block in resp.content if getattr(block, "type", None) == "text"
         )
+        stop_reason = getattr(resp, "stop_reason", None)
+        # Anthropic's output_tokens already includes thinking tokens.
         return ProviderResponse(
             text=text,
             input_tokens=resp.usage.input_tokens,
             output_tokens=resp.usage.output_tokens,
             latency_ms=latency_ms,
+            finish_reason=stop_reason,
+            truncated=stop_reason in ANTHROPIC_TRUNCATION_STOPS,
         )
+
+
+def openai_usage_tokens(usage: Any) -> tuple[int, int, int]:
+    """Return (input, billed output, reasoning) tokens from a Chat Completions usage.
+
+    OpenAI counts reasoning tokens inside ``completion_tokens``
+    (``completion_tokens_details.reasoning_tokens`` is a subset). Some
+    OpenAI-compatible APIs (e.g. xAI) report them outside it, which shows up as
+    ``total_tokens > prompt_tokens + completion_tokens``. Billed output is
+    ``completion_tokens`` plus that gap, so reasoning is counted exactly once.
+    """
+    if usage is None:
+        return 0, 0, 0
+    prompt = getattr(usage, "prompt_tokens", None) or 0
+    completion = getattr(usage, "completion_tokens", None) or 0
+    total = getattr(usage, "total_tokens", None)
+    details = getattr(usage, "completion_tokens_details", None)
+    reasoning = (getattr(details, "reasoning_tokens", None) or 0) if details else 0
+
+    output = completion
+    if isinstance(total, int) and total > prompt + completion:
+        output = total - prompt  # reasoning (or other output) billed outside completion
+    return prompt, output, reasoning
 
 
 class OpenAICompatibleProvider:
@@ -89,7 +118,7 @@ class OpenAICompatibleProvider:
         self.client = OpenAI(
             api_key=_resolve_api_key(cfg),
             base_url=cfg.base_url,
-            timeout=REQUEST_TIMEOUT_S,
+            timeout=cfg.timeout_s,
             max_retries=SDK_MAX_RETRIES,
         )
 
@@ -123,13 +152,18 @@ class OpenAICompatibleProvider:
         start = time.perf_counter()
         resp = self.client.chat.completions.create(**self.request_kwargs(user_prompt))
         latency_ms = (time.perf_counter() - start) * 1000.0
-        text = resp.choices[0].message.content or ""
-        usage = resp.usage
+        choice = resp.choices[0]
+        text = choice.message.content or ""
+        finish_reason = getattr(choice, "finish_reason", None)
+        input_tokens, output_tokens, reasoning_tokens = openai_usage_tokens(resp.usage)
         return ProviderResponse(
             text=text,
-            input_tokens=usage.prompt_tokens if usage else 0,
-            output_tokens=usage.completion_tokens if usage else 0,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning_tokens,
             latency_ms=latency_ms,
+            finish_reason=finish_reason,
+            truncated=finish_reason in OPENAI_TRUNCATION_STOPS,
         )
 
 
